@@ -1,0 +1,96 @@
+# Errflow Server - Docker Compose
+# Full stack deployment with API and PostgreSQL
+
+version: "3.8"
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: errflow-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${ERRFLOW_DB_USER:-errflow}
+      POSTGRES_PASSWORD: ${ERRFLOW_DB_PASSWORD:-errflow_secret}
+      POSTGRES_DB: ${ERRFLOW_DB_NAME:-errflow}
+    ports:
+      - "${ERRFLOW_DB_PORT:-5432}:5432"
+    volumes:
+      - errflow-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${ERRFLOW_DB_USER:-errflow} -d ${ERRFLOW_DB_NAME:-errflow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Errflow API Server
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: errflow-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ERRFLOW_DB_HOST: postgres
+      ERRFLOW_DB_PORT: 5432
+      ERRFLOW_DB_NAME: ${ERRFLOW_DB_NAME:-errflow}
+      ERRFLOW_DB_USER: ${ERRFLOW_DB_USER:-errflow}
+      ERRFLOW_DB_PASSWORD: ${ERRFLOW_DB_PASSWORD:-errflow_secret}
+      ERRFLOW_CORS_ORIGINS: ${ERRFLOW_CORS_ORIGINS:-http://localhost:5173}
+      ERRFLOW_LOG_LEVEL: ${ERRFLOW_LOG_LEVEL:-INFO}
+      ERRFLOW_LOG_FORMAT: json
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx; httpx.get('http://localhost:8000/health', timeout=5).raise_for_status()"]
+      interval: 30s
+      timeout: 10s
+      start_period: 10s
+      retries: 3
+
+  # Database migrations (run once)
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: errflow-migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ERRFLOW_DB_HOST: postgres
+      ERRFLOW_DB_PORT: 5432
+      ERRFLOW_DB_NAME: ${ERRFLOW_DB_NAME:-errflow}
+      ERRFLOW_DB_USER: ${ERRFLOW_DB_USER:-errflow}
+      ERRFLOW_DB_PASSWORD: ${ERRFLOW_DB_PASSWORD:-errflow_secret}
+    command: ["alembic", "upgrade", "head"]
+    profiles:
+      - migrate
+
+  # Seed demo project (run once)
+  seed:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: errflow-seed
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ERRFLOW_DB_HOST: postgres
+      ERRFLOW_DB_PORT: 5432
+      ERRFLOW_DB_NAME: ${ERRFLOW_DB_NAME:-errflow}
+      ERRFLOW_DB_USER: ${ERRFLOW_DB_USER:-errflow}
+      ERRFLOW_DB_PASSWORD: ${ERRFLOW_DB_PASSWORD:-errflow_secret}
+    command: ["python", "-m", "scripts.seed"]
+    profiles:
+      - seed
+
+volumes:
+  errflow-postgres-data:
+    name: errflow-postgres-data
+
+
